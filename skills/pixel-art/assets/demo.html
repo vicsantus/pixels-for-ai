@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Pixel art fluids</title>
+<style>
+  body { margin: 0; padding: 16px; background: #27293f; color: #eff0e4; font: 16px/1.5 system-ui, sans-serif; }
+  canvas { display: block; margin: 12px 0; background: #3e4760; image-rendering: pixelated; touch-action: none; }
+  label { margin-right: 16px; }
+</style>
+<label>Effect <select id="preset"></select></label>
+<label><input type="checkbox" id="block"> Obstacle</label>
+<p id="help">Nothing moving? Browsers block modules opened from disk. In this folder, run
+  <code>python3 -m http.server --bind 127.0.0.1</code> and open <code>http://127.0.0.1:8000/demo.html</code></p>
+<canvas id="screen" aria-label="Fluid effect. Drag to blow on it."></canvas>
+<script type="module">
+  import { DT, PRESETS, createFluid } from './fluid.js';
+
+  const W = 64, H = 64; // the logical size: everything in the scene is drawn at this scale
+  const canvas = document.getElementById('screen'), select = document.getElementById('preset'), block = document.getElementById('block');
+  const ctx = canvas.getContext('2d'), scene = new OffscreenCanvas(W, H), sceneCtx = scene.getContext('2d');
+  const image = sceneCtx.createImageData(W, H), pixels = new Uint32Array(image.data.buffer);
+  let preset, fluid, tick = 0, owed = 0, last = 0;
+
+  function resize() {
+    // Whole physical pixels per logical pixel. CSS size alone is not enough: at 125% zoom, 2x in CSS is 2.5x on screen.
+    const ratio = window.devicePixelRatio, room = Math.min(innerWidth - 32, innerHeight - 180) * ratio;
+    const zoom = Math.max(1, Math.floor(room / Math.max(W, H)));
+    canvas.width = W * zoom;
+    canvas.height = H * zoom;
+    canvas.style.width = `${canvas.width / ratio}px`;
+    canvas.style.height = `${canvas.height / ratio}px`;
+    ctx.imageSmoothingEnabled = false; // resizing a canvas turns it back on
+    draw();
+  }
+  function draw() {
+    if (!fluid) return;
+    fluid.renderABGR(pixels);
+    sceneCtx.putImageData(image, 0, 0);
+    if (block.checked) { sceneCtx.fillStyle = '#121221'; sceneCtx.fillRect(24, 28, 14, 4); }
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(scene, 0, 0, canvas.width, canvas.height);
+  }
+  function restart() {
+    preset = PRESETS[select.value];
+    fluid = createFluid(W, H, preset);
+    if (block.checked) for (let y = 28; y < 32; y++) for (let x = 24; x < 38; x++) fluid.wall(x, y);
+  }
+  function frame(now) {
+    owed = Math.min(owed + (now - last) / 1000, 0.1); // after a pause, do not try to catch up
+    last = now;
+    for (; owed >= DT; owed -= DT) {
+      preset.emit(fluid, tick++);
+      fluid.step();
+      if (tick % (60 / preset.look.fps) === 0) draw(); // physics at 60 Hz, picture at the pace of hand-drawn frames
+    }
+    requestAnimationFrame(frame);
+  }
+  canvas.addEventListener('pointermove', (e) => {
+    if (!e.buttons) return;
+    const box = canvas.getBoundingClientRect(), k = W / box.width;
+    fluid.splat((e.clientX - box.left) * k, (e.clientY - box.top) * k, 5, { u: e.movementX * k * 60, v: e.movementY * k * 60 });
+  });
+
+  for (const name of Object.keys(PRESETS)) select.add(new Option(name));
+  select.value = 'fire';
+  select.onchange = block.onchange = restart;
+  addEventListener('resize', resize);
+  document.getElementById('help').textContent = 'Drag to blow on it.';
+  restart();
+  resize();
+  requestAnimationFrame((now) => { last = now; frame(now); });
+</script>
+</html>
